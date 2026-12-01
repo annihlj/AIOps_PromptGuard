@@ -92,6 +92,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model-dir", default=None, help="model folder (default: models/<run name>)")
     parser.add_argument("--run-name", default=DEFAULT_RUN_NAME, help="MLflow run to download from / log to")
+    parser.add_argument("--run-id", default=None, help="Exact MLflow run ID")
     parser.add_argument("--download", action="store_true", help="download the model from MLflow first")
     parser.add_argument("--log", action="store_true", help="log the result to the MLflow run")
     parser.add_argument("--n", type=int, default=1000, help="number of prompts to measure")
@@ -104,7 +105,8 @@ def main() -> None:
     mlflow, run_id = None, None
     if args.download or args.log:
         mlflow = connect_mlflow()
-        run_id = find_run_id(mlflow, args.run_name)
+        # Use the specified run ID or fall back to the latest run with this name.
+        run_id = args.run_id or find_run_id(mlflow, args.run_name)
     if args.download:
         # The notebook logs the model folder as the artifact "model"
         print(f"Downloading the model of run {run_id} ...")
