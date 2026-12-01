@@ -96,12 +96,14 @@ def set_source(cell, source):
     cell["source"] = source.splitlines(keepends=True)
     if cell["cell_type"] == "code":
         compile(source, "milestone5_model_comparison.ipynb", "exec")
+        # Clear old outputs so they do not appear under the updated code.
         cell["outputs"] = []
         cell["execution_count"] = None
 
 
 def update_notebook(notebook):
     cells = notebook["cells"]
+    # Use the chart cell ID to avoid adding the latency chart again on a rerun.
     if any(cell.get("id") == "pg-m5-laptop-latency" for cell in cells):
         return False
 
@@ -184,6 +186,7 @@ def main():
     if not update_notebook(notebook):
         print("The latency update is already present.")
         return
+    # Write the updated notebook to a temporary file before replacing the original.
     temp_path = args.notebook.with_suffix(".ipynb.tmp")
     temp_path.write_text(json.dumps(notebook, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     temp_path.replace(args.notebook)
