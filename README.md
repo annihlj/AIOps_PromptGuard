@@ -409,7 +409,7 @@ settings, threshold rule, evaluation, saved files and MLflow logging), so that t
 
 ```bash
 python src/train.py --dry-run   # test the code: 64 texts, 1 training step, no MLflow, output in models/dryrun_*/
-python src/train.py --full      # full training (GPU), logs a NEW run, does not touch run 722a01
+python src/train.py --full      # full training (GPU), logs a NEW run "xlmr_lora_train_script", does not touch run 722a01
 ```
 
 Differences to the notebook (none of them changes the training):
@@ -418,6 +418,8 @@ Differences to the notebook (none of them changes the training):
   Drive and the ZIP download. The data files must already exist (step 7).
 - Own prompts are evaluated like in the current notebook: `own_prompts_*` on v1 (comparable with runs 1 and 2,
   at commit `a9fe2ce` the file only had these 200 prompts), plus `own_prompts_v1_*`, `_v2_*` and `_all_*`.
+- A full run is logged as **`xlmr_lora_train_script`** (not `xlmr_lora_benign_templates`, which already exists
+  twice), with the same parameters, metrics and tags.
 - The threshold plot is not shown (it was never logged); the script adds the tag `trained_with = src/train.py`.
 - The CPU response time keeps the metric names `colab_cpu_latency_*`, but is measured on the machine that runs
   the script.

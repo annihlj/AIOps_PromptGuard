@@ -64,7 +64,9 @@ from train_utils import (choose_threshold, evaluate, harmless_shares,       # no
 
 # ------------------------------------------------------------------ chapter 3: settings (run 2)
 USE_TEMPLATE_PII = True                      # run 2: + short prompts (src/short_prompts.py)
-RUN_NAME = "xlmr_lora_benign_templates"
+# Own run name, so that a run of this script never gets the name of the notebook runs
+# ("xlmr_lora_benign_templates" already exists twice: 722a01 and 00eb10)
+RUN_NAME = "xlmr_lora_train_script"
 TRAIN_DATA = "train+benign+template_pii"
 RUN1_ID = "f71d6ccdedc449e88a91b23e73cf7b34"     # MLflow run of run 1, for the comparison in chapter 14
 BASE_MODEL = "FacebookAI/xlm-roberta-base"
