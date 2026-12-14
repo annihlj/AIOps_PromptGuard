@@ -395,6 +395,36 @@ Afterwards, on the laptop:
 python src/measure_latency.py --download --log --run-name qwen3_0.6b_lora_templates
 ```
 
+#### Training script (`src/train.py`)
+
+**The final model comes from MLflow run `722a01b2e847445f81c44a83d37cad97`** (encoder run 2,
+`xlmr_lora_benign_templates`), trained with `notebooks/train_encoder_lora_colab.ipynb` at git commit **`a9fe2ce`**
+in Google Colab (Tesla T4). The model is **frozen**: it is not trained again.
+
+`src/train.py` is derived from that notebook and contains the same training logic (run 2: same data, sample,
+settings, threshold rule, evaluation, saved files and MLflow logging), so that training and prediction
+(`src/predict.py`) are separate in the code. It does not copy code: data and evaluation come from
+`src/train_utils.py` (unchanged copies of the notebook chapters 4 to 6 and 10), loading and predicting from
+`src/encoder_utils.py`.
+
+```bash
+python src/train.py --dry-run   # test the code: 64 texts, 1 training step, no MLflow, output in models/dryrun_*/
+python src/train.py --full      # full training (GPU), logs a NEW run, does not touch run 722a01
+```
+
+Differences to the notebook (none of them changes the training):
+
+- Colab-only parts are left out: `git clone` / `pip install`, Colab secrets (the script uses `.env`), Google
+  Drive and the ZIP download. The data files must already exist (step 7).
+- Own prompts are evaluated like in the current notebook: `own_prompts_*` on v1 (comparable with runs 1 and 2,
+  at commit `a9fe2ce` the file only had these 200 prompts), plus `own_prompts_v1_*`, `_v2_*` and `_all_*`.
+- The threshold plot is not shown (it was never logged); the script adds the tag `trained_with = src/train.py`.
+- The CPU response time keeps the metric names `colab_cpu_latency_*`, but is measured on the machine that runs
+  the script.
+- A new full run would not give bit-identical weights: run 722a01 used a T4 GPU with fp16, Python 3.13 and
+  torch 2.14.1. The CPU re-run `00eb10…` (same name!) shows that results differ slightly. Always refer to runs
+  by their **run id**.
+
 ### 11. End your session
 
 Save the notebooks, then deactivate the environment in the terminal:
