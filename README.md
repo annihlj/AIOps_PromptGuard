@@ -20,12 +20,13 @@ credentials, with a focus on **German** companies.
 1. [Project approach](#project-approach)
 2. [Current status and results](#current-status-and-results)
 3. [Repository structure](#repository-structure)
-4. [Getting started](#getting-started)
-5. [Data, policy and split](#data-policy-and-split)
-6. [Rules for training and evaluation](#rules-for-training-and-evaluation)
-7. [Experiment tracking with MLflow](#experiment-tracking-with-mlflow)
-8. [Troubleshooting](#troubleshooting)
-9. [License and data sources](#license-and-data-sources)
+4. [Use the final model](#use-the-final-model)
+5. [Getting started](#getting-started)
+6. [Data, policy and split](#data-policy-and-split)
+7. [Rules for training and evaluation](#rules-for-training-and-evaluation)
+8. [Experiment tracking with MLflow](#experiment-tracking-with-mlflow)
+9. [Troubleshooting](#troubleshooting)
+10. [License and data sources](#license-and-data-sources)
 
 ## Project approach
 
@@ -35,7 +36,7 @@ credentials, with a focus on **German** companies.
 3. **Better models:** compare further classifiers (linear SVM), a pre-trained multilingual encoder
    (XLM-RoBERTa) fine-tuned with LoRA, and a small Named Entity Recognition (NER) model.
 4. **Tracking:** log every experiment with **MLflow** on a shared server.
-5. **Deployment:** expose the selected model through a **FastAPI** service.
+5. **Deployment:** register the selected model in MLflow, use it with `src/predict.py` and a small **Streamlit** app.
 
 We compare models on detection quality (especially missed block prompts), false alarms on harmless
 prompts and response time.
@@ -49,7 +50,7 @@ prompts and response time.
 | Response time (95th percentile) | < 100 ms |
 
 **Tech stack:** Python 3.14 · Jupyter · scikit-learn · PyTorch · Hugging Face Transformers · PEFT (LoRA) ·
-Google Colab (GPU training) · MLflow (DagsHub) · FastAPI · GitHub
+Google Colab (GPU training) · MLflow (DagsHub) · Streamlit · GitHub
 
 ## Current status and results
 
@@ -59,8 +60,13 @@ Google Colab (GPU training) · MLflow (DagsHub) · FastAPI · GitHub
 | M2 A | Baselines (regex, TF-IDF + LogReg), tuning, harmless prompts | done |
 | M2 B | Linear SVM, short prompts with personal data (data fix), balanced own test prompts (600) | done |
 | M2 C | Encoder model (XLM-RoBERTa + LoRA), two runs | done |
-| M2 C | Small LLM (Qwen3-0.6B) + LoRA: notebook ready, run pending | in progress |
-| M3 – M5 | API, final evaluation on the test set | planned |
+| M2 C | Small LLM (Qwen3-0.6B) + LoRA | done |
+| M5 | Model comparison, encoder run 2 selected ([`milestone5_model_comparison.ipynb`](notebooks/milestone5_model_comparison.ipynb)) | done |
+| Final | Model frozen and registered, `predict.py`, smoke tests, Streamlit app | done |
+| Final | One evaluation on the official test set | open |
+
+**Final model:** encoder run 2, MLflow run `722a01b2e847445f81c44a83d37cad97`, registered as **`promptguard` version 1**
+(alias `champion`). How to use it: [Use the final model](#use-the-final-model).
 
 **Results on the ai4privacy validation set** (31,380 texts, all languages):
 
@@ -75,12 +81,14 @@ Google Colab (GPU training) · MLflow (DagsHub) · FastAPI · GitHub
 | TF-IDF + harmless + short prompts | [`short_prompts_retrain.ipynb`](notebooks/short_prompts_retrain.ipynb) | 0.852 | **0.954** | **0.959** | 4.0 ms ¹ |
 | Linear SVM + harmless + short prompts | [`short_prompts_retrain.ipynb`](notebooks/short_prompts_retrain.ipynb) | 0.862 | **0.956** | **0.953** | 4.1 ms ¹ |
 | Encoder XLM-R + LoRA + harmless (run 1) | [`train_encoder_lora_colab.ipynb`](notebooks/train_encoder_lora_colab.ipynb) | **0.963** | **0.994** | **0.994** | ~85–110 ms ² |
-| Encoder XLM-R + LoRA + harmless + short prompts (run 2) | [`train_encoder_lora_colab.ipynb`](notebooks/train_encoder_lora_colab.ipynb) | **0.966** | **0.993** | **0.993** | not measured ³ |
+| Encoder XLM-R + LoRA + harmless + short prompts (run 2) | [`train_encoder_lora_colab.ipynb`](notebooks/train_encoder_lora_colab.ipynb) | **0.966** | **0.993** | **0.993** | 37 ms ³ |
+| Qwen3-0.6B + LoRA + harmless + short prompts | [`train_llm_lora_colab.ipynb`](notebooks/train_llm_lora_colab.ipynb) | **0.971** | **0.993** | **0.994** | 182 ms ³ |
 
 ¹ Measured in `short_prompts_retrain.ipynb` on another laptop; the "+ harmless" models measured there need
 3.9 ms, so the short prompts do not make the models slower.
 ² CPU, one prompt at a time, on the same laptop as the SVM (3.5 ms), with `src/measure_latency.py`; two
-measurements gave p95 = 85 ms and 109 ms. ³ Same model size as run 1, so about the same time.
+measurements gave p95 = 85 ms and 109 ms. ³ Milestone 5 benchmark: both models
+on the same Mac (1,000 prompts, 6 CPU threads). Times from different computers are not directly comparable.
 
 **Results on our own German test prompts** (`data/own_prompts.csv`, 600 prompts, 200 per decision):
 
@@ -92,6 +100,7 @@ measurements gave p95 = 85 ms and 109 ms. ³ Same model size as run 1, so about 
 | Linear SVM + harmless + short prompts | 486 of 600 | 20 of 200 | **191 of 200** | 28 of 200 |
 | Encoder run 1 (+ harmless) | **548 of 600** | 6 of 200 | 177 of 200 | **7 of 200** |
 | Encoder run 2 (+ harmless + short prompts) | **548 of 600** | **5 of 200** | 179 of 200 | 10 of 200 |
+| Qwen3-0.6B (+ harmless + short prompts) | 514 of 600 | 6 of 200 | 141 of 200 | 8 of 200 |
 
 What we learned:
 
@@ -106,9 +115,12 @@ What we learned:
   prompts hardly change it (run 1 ≈ run 2): the encoder never had the shortcut problem.
 - **Weaknesses of the encoder:** passwords written in everyday style ("Das WLAN-Passwort ist Kaffeebohne#42")
   are classified as warn instead of block (18 of the 21 missed block prompts of run 2), and order / ticket
-  numbers cause most false alarms. It is 25 to 30 times slower than the SVM, with p95 around our 100 ms target.
+  numbers cause most false alarms. It is much slower than the SVM; p95 is between 37 ms and about 110 ms,
+  depending on the computer.
+- **The 95 % target for recall block** is reached on the validation set (99.3 %), but **not on our own prompts**
+  (179 of 200 = 89.5 %), mainly because of these everyday passwords.
 
-### Next: a small LLM (Qwen3) with LoRA
+### Comparison with a small LLM (Qwen3) with LoRA
 
 Question: does the bigger language knowledge of an LLM give better results, above all a higher **block recall on our
 own prompts** (encoder run 2: 179 of 200), and is it worth the loss in speed? Notebook:
@@ -119,10 +131,9 @@ own prompts** (encoder run 2: 179 of 200), and is it worth the loss in speed? No
   `q_proj`/`k_proj`/`v_proj`/`o_proj` (4.6 M of 600 M weights trainable). Optional `Qwen3-1.7B` with QLoRA (4 bit).
 - **Fair comparison:** the same data, sample, fingerprints, threshold rule and evaluation as encoder run 2 (shared code
   in `src/train_utils.py`, checked: identical training sample of 45,845 texts). Only the model is different.
-- MLflow run `qwen3_0.6b_lora_templates`, comparison table `model_comparison_llm.csv` (SVM + short | encoder run 2 |
-  Qwen3). Results will be added here after the run.
-- First check of the speed (untrained adapter, laptop CPU): about **850 ms p95** per prompt, the encoder about 145 ms in the
-  same test. So the LLM is clearly above our 100 ms target; the run shows whether the quality is worth it.
+- **Result** (MLflow run `963c6cf1b70b48bcbdc378b84939c7ef`): slightly better on the validation set, but clearly worse on
+  our own prompts (141 instead of 179 of 200 block prompts caught) and about 5 times slower (p95 182 ms instead of 37 ms
+  on the same Mac, above our 100 ms target). So we kept the encoder.
 
 Details: [`reports/`](reports/), the conclusion section of each notebook, the runs in MLflow, and the
 explanations of every model in [`docs/algorithms/`](docs/algorithms/) (German and English).
@@ -131,7 +142,9 @@ explanations of every model in [`docs/algorithms/`](docs/algorithms/) (German an
 
 ```text
 AIOps_PromptGuard/
-├── app/                    FastAPI service (planned)
+├── .streamlit/config.toml  colours and settings of the app
+├── app/
+│   └── streamlit_app.py    demo app (Streamlit)
 ├── config/
 │   └── policy.yaml         PII label → allow / warn / block
 ├── data/                   datasets (only splits.csv and own_prompts.csv are in Git)
@@ -156,13 +169,90 @@ AIOps_PromptGuard/
 │   ├── train_utils.py      training data, sample and evaluation shared by the encoder and LLM notebooks
 │   ├── measure_latency.py  response time of an encoder or LLM on the CPU (laptop)
 │   ├── evaluate_own_prompts.py  evaluate saved models from MLflow on own prompts v1 / v2 / all
+│   ├── train.py            encoder training as a script (derived from the notebook)
+│   ├── promptguard_model.py     final model as MLflow pyfunc model (input / output schema)
+│   ├── log_pyfunc_model.py      log that model to MLflow (one-off)
+│   ├── verify_pyfunc_model.py   check: same decisions as the training run on our own prompts
+│   ├── predict.py          prediction only: loads the registered model
 │   └── check_mlflow.py     test the connection to the MLflow server
-├── tests/                  unit tests (planned)
+├── tests/test_smoke.py     smoke tests of the final model
 ├── .env.example            template for the MLflow credentials
 ├── .python-version         Python version of the project (3.14)
 ├── requirements.txt        Python packages (incl. torch, transformers, peft for the encoder)
+├── requirements-inference.txt  only what the final model needs (predict.py)
+├── requirements-app.txt    the same + Streamlit and pytest
 ├── requirements-train.txt  extra packages only for GPU training in Colab (bitsandbytes for QLoRA)
 └── LICENSE
+```
+
+## Use the final model
+
+| | |
+|---|---|
+| Registered model | `promptguard` **version 1**, alias `champion` (`models:/promptguard@champion`) |
+| Training run | `722a01b2e847445f81c44a83d37cad97` (encoder run 2, notebook at commit `a9fe2ce`) |
+| Packaging run | `38255d008fbe4532be571c83f10155c1` (same model + schema, checked: identical decisions on all 600 own prompts) |
+| Settings | block if p(block) ≥ 0.5, otherwise the more likely of allow / warn; texts are cut off after 128 tokens |
+
+**Input and output** (also stored as MLflow signature):
+
+```text
+input   {"prompt": "Meine IBAN ist DE89 3704 0044 0532 0130 00."}
+output  {"decision": "block", "confidence": 1.0, "latency_ms": 56.0}
+```
+
+`decision` is `allow`, `warn` or `block`; `confidence` is the model's probability for this decision; `latency_ms` is the time
+for this prompt. The model gives **no reason** for its decision.
+
+### Install
+
+With Python 3.14 and an active virtual environment ([steps 1 to 4](#getting-started)):
+
+```bash
+python -m pip install -r requirements-app.txt         # model + app + tests
+python -m pip install -r requirements-inference.txt   # or: only the model (predict.py)
+```
+
+**Internet is needed for the first start:** the base model `xlm-roberta-base` (about 1 GB) is not part of our model. It is
+downloaded from Hugging Face at a fixed revision and then cached. Loading from the registry also needs a connection to DagsHub.
+
+### Predict
+
+```bash
+# registered model, needs .env with a DagsHub token (step 8)
+python src/predict.py "Meine IBAN ist DE89 3704 0044 0532 0130 00."
+
+# without a DagsHub token: local adapter folder
+python src/predict.py --adapter-dir models/run_722a01b2/model "Meine IBAN ist DE89 3704 0044 0532 0130 00."
+```
+
+The adapter folder (about 22 MB) is **not in Git**. Without DagsHub access, get it from the team and put it at the path above.
+
+### Start the app
+
+```bash
+python -m streamlit run app/streamlit_app.py
+```
+
+Then open http://localhost:8501. The app checks a message before it is "sent" to an external AI service. It is a demo: nothing
+is really sent. Prompt texts are **not stored or logged**; the app only keeps decision, confidence and response time.
+
+### Run the smoke tests
+
+```bash
+python -m pytest tests/
+```
+
+They check that the model loads, the schema is right and three examples give allow, warn and block.
+
+**App and tests without a DagsHub token:** set the adapter folder first, in the same terminal:
+
+```powershell
+$env:PROMPTGUARD_ADAPTER_DIR = "models/run_722a01b2/model"     # Windows (PowerShell)
+```
+
+```bash
+export PROMPTGUARD_ADAPTER_DIR=models/run_722a01b2/model       # macOS / Linux
 ```
 
 ## Getting started
@@ -374,7 +464,7 @@ Afterwards, on the laptop (environment active):
 ```bash
 # response time on the CPU; downloads the model from MLflow into models/ and logs latency_p50_ms / latency_p95_ms
 python src/measure_latency.py --download --log                      # run 1
-python src/measure_latency.py --download --log --run-name xlmr_lora_benign_templates --model-dir models/xlmr_lora_benign_templates
+python src/measure_latency.py --download --log --run-id 722a01b2e847445f81c44a83d37cad97 --model-dir models/xlmr_lora_benign_templates   # run 2
 
 # saved models (SVM and encoder) on our own prompts v1 / v2 / all; --log adds own_prompts_v1_* / _v2_* / _all_*
 python src/evaluate_own_prompts.py --log

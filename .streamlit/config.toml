@@ -1,0 +1,20 @@
+# Streamlit settings for the PromptGuard app (app/streamlit_app.py)
+
+[theme]
+base = "dark"
+backgroundColor = "#0f1b2d"            # dark navy
+secondaryBackgroundColor = "#1b2a40"   # cards and input fields
+textColor = "#e6ebf2"
+primaryColor = "#4a8fe7"               # the one accent colour (Send button, focus)
+font = "sans serif"
+
+[client]
+toolbarMode = "minimal"                # no developer menu, no "Deploy" button
+showErrorDetails = false
+
+[browser]
+gatherUsageStats = false               # Streamlit sends no usage data
+
+[server]
+headless = true
+address = "localhost"                  # only reachable from this computer

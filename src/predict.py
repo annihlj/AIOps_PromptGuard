@@ -49,6 +49,7 @@ class Predictor:
             wrapper = PromptGuardModel().load_from_dir(adapter_dir)
             self._predict = lambda df: wrapper.predict(None, df)
             self.source = f"adapter folder {adapter_dir}"
+            self.pyfunc_model = None             # no MLflow model (and no signature) in this case
         else:
             import mlflow
             self.connect()
@@ -56,6 +57,7 @@ class Predictor:
             model = mlflow.pyfunc.load_model(model_uri)
             self._predict = model.predict
             self.source = model_uri
+            self.pyfunc_model = model            # gives access to the MLflow signature (tests)
 
     @staticmethod
     def connect() -> None:

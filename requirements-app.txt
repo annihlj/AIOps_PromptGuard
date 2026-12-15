@@ -1,0 +1,7 @@
+# Extra packages for the Streamlit app (app/) and the smoke tests (tests/).
+# The model packages come from requirements-inference.txt (included by the next line). Install with:
+#   python -m pip install -r requirements-app.txt
+-r requirements-inference.txt
+
+streamlit==1.68.0
+pytest==9.2.0
