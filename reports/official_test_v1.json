@@ -1,0 +1,78 @@
+{
+  "run_id": "9f635adc10c342d59fd53f0ff79e0cd9",
+  "parameters": {
+    "dataset": "ai4privacy/pii-masking-200k",
+    "split": "test",
+    "split_fingerprint": "6afd6a257de1",
+    "policy_version": "0.1",
+    "model_uri": "models:/promptguard@champion",
+    "model_version": "1",
+    "packaging_run_id": "38255d008fbe4532be571c83f10155c1",
+    "training_run_id": "722a01b2e847445f81c44a83d37cad97"
+  },
+  "confusion_matrix_labels": [
+    "allow",
+    "warn",
+    "block"
+  ],
+  "results": {
+    "test": {
+      "n": 31385,
+      "recall_block": 0.992806484295846,
+      "false_block_allow": 0.0004068348250610252,
+      "false_block_warn": 0.011229469486278008,
+      "macro_f1": 0.9671951184773931,
+      "support": {
+        "allow": 2458,
+        "warn": 19057,
+        "block": 9870
+      },
+      "confusion_matrix": [
+        [
+          2433,
+          24,
+          1
+        ],
+        [
+          324,
+          18519,
+          214
+        ],
+        [
+          2,
+          69,
+          9799
+        ]
+      ]
+    },
+    "test_de": {
+      "n": 7920,
+      "recall_block": 0.9915082895268904,
+      "false_block_allow": 0.0016286644951140066,
+      "false_block_warn": 0.011793916821849782,
+      "macro_f1": 0.9601756563984464,
+      "support": {
+        "allow": 614,
+        "warn": 4833,
+        "block": 2473
+      },
+      "confusion_matrix": [
+        [
+          606,
+          7,
+          1
+        ],
+        [
+          103,
+          4673,
+          57
+        ],
+        [
+          0,
+          21,
+          2452
+        ]
+      ]
+    }
+  }
+}
