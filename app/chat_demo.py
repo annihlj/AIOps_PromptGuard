@@ -152,7 +152,7 @@ def check(text: str) -> dict:
 
 
 # ------------------------------------------------------------------ state
-def state() -> st.session_state.__class__:
+def state():
     s = st.session_state
     s.setdefault("messages", [])
     s.setdefault("draft", "")
