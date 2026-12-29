@@ -1,7 +1,12 @@
-# Extra packages for the Streamlit app (app/) and the smoke tests (tests/).
+# Extra packages for the Streamlit app and the API (app/) and the tests (tests/).
 # The model packages come from requirements-inference.txt (included by the next line). Install with:
 #   python -m pip install -r requirements-app.txt
 -r requirements-inference.txt
 
 streamlit==1.68.0
 pytest==9.2.0
+
+# REST API (app/api.py); httpx is needed by FastAPI's TestClient in tests/test_api.py
+fastapi==0.170.1
+uvicorn==0.58.0
+httpx==0.29.0

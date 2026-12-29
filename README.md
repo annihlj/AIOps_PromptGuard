@@ -144,6 +144,7 @@ explanations of every model in [`docs/algorithms/`](docs/algorithms/) (German an
 AIOps_PromptGuard/
 ├── .streamlit/config.toml  colours and settings of the app
 ├── app/
+│   ├── api.py              REST API (FastAPI): POST /predict, GET /health
 │   └── streamlit_app.py    demo app (Streamlit)
 ├── config/
 │   └── policy.yaml         PII label → allow / warn / block
@@ -174,8 +175,11 @@ AIOps_PromptGuard/
 │   ├── log_pyfunc_model.py      log that model to MLflow (one-off)
 │   ├── verify_pyfunc_model.py   check: same decisions as the training run on our own prompts
 │   ├── predict.py          prediction only: loads the registered model
+│   ├── request_log.py      log_request() for the API (placeholder, filled in by package D)
 │   └── check_mlflow.py     test the connection to the MLflow server
-├── tests/test_smoke.py     smoke tests of the final model
+├── tests/
+│   ├── test_smoke.py       smoke tests of the final model
+│   └── test_api.py         API tests: valid and invalid requests, error codes
 ├── .env.example            template for the MLflow credentials
 ├── .python-version         Python version of the project (3.14)
 ├── requirements.txt        Python packages (incl. torch, transformers, peft for the encoder)
@@ -237,15 +241,67 @@ python -m streamlit run app/streamlit_app.py
 Then open http://localhost:8501. The app checks a message before it is "sent" to an external AI service. It is a demo: nothing
 is really sent. Prompt texts are **not stored or logged**; the app only keeps decision, confidence and response time.
 
-### Run the smoke tests
+### Start the API
+
+```bash
+python -m uvicorn app.api:app --reload
+```
+
+The model is loaded **once** at startup (the first start takes a while, see *Install*). Then the API runs at
+http://127.0.0.1:8000, with interactive documentation at http://127.0.0.1:8000/docs.
+
+| Endpoint | Input | Output |
+|---|---|---|
+| `POST /predict` | `{"prompt": "..."}` | `{"decision": "allow" \| "warn" \| "block", "confidence": float, "latency_ms": float}` |
+| `GET /health` | – | `{"status": "ok" \| "degraded", "model_loaded", "model_source", "model_version", "max_prompt_chars"}` |
+
+Status codes of `/predict`:
+
+| Code | When |
+|---|---|
+| 200 | ok |
+| 422 | wrong input: field `prompt` missing, not a string (e.g. a number), empty or only spaces, longer than 4000 characters, no JSON |
+| 500 | the model failed on this prompt |
+| 503 | the model could not be loaded at startup (`/health` then shows `"status": "degraded"`) |
+
+The length limit can be changed with the environment variable `PROMPTGUARD_MAX_PROMPT_CHARS` (default 4000). Prompt texts are
+**not logged** and not repeated in error messages; `log_request()` in [src/request_log.py](src/request_log.py) only gets
+decision, confidence, response time and prompt length.
+
+**Example requests** (in a second terminal while the API runs):
+
+```bash
+# macOS / Linux / Git Bash
+curl http://127.0.0.1:8000/health
+curl -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" \
+     -d '{"prompt": "Meine IBAN ist DE89 3704 0044 0532 0130 00."}'
+# -> {"decision":"block","confidence":1.0,"latency_ms":147.1}
+
+curl -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" -d '{"prompt": 42}'
+# -> 422 {"detail":[{"loc":["body","prompt"],"msg":"Input should be a valid string","type":"string_type"}]}
+```
+
+```powershell
+# Windows (PowerShell)
+Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod -Method Post http://127.0.0.1:8000/predict -ContentType "application/json; charset=utf-8" `
+    -Body '{"prompt": "Fasse das Protokoll in fünf Punkten zusammen."}'
+# -> decision: allow, confidence: 0.9999, latency_ms: 44.1
+```
+
+### Run the tests
 
 ```bash
 python -m pytest tests/
 ```
 
-They check that the model loads, the schema is right and three examples give allow, warn and block.
+- `tests/test_smoke.py` checks that the model loads, the schema is right and three examples give allow, warn and block.
+- `tests/test_api.py` checks the API with a fake model (no token or download needed): a valid request, all invalid inputs
+  (empty prompt, field missing, number instead of text, too long text, no JSON) → 422, model not loaded → 503, model error
+  → 500, and that `log_request()` is called without the prompt text. Its last test sends the three examples through the
+  API with the real model.
 
-**App and tests without a DagsHub token:** set the adapter folder first, in the same terminal:
+**App, API and tests without a DagsHub token:** set the adapter folder first, in the same terminal:
 
 ```powershell
 $env:PROMPTGUARD_ADAPTER_DIR = "models/run_722a01b2/model"     # Windows (PowerShell)
