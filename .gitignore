@@ -29,3 +29,5 @@ mlflow.db
 
 # Secrets
 .env
+
+build/
