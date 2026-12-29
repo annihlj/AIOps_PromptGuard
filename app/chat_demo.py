@@ -2,7 +2,7 @@
 
 Start from the project folder (packages from requirements-app.txt):
     python -m streamlit run app/chat_demo.py
-Use the FastAPI service instead of loading the model in the app (package A):
+Use the FastAPI service instead of loading the model in the app:
     PROMPTGUARD_API_URL=http://localhost:8000 python -m streamlit run app/chat_demo.py
     (Windows PowerShell: $env:PROMPTGUARD_API_URL="http://localhost:8000"; python -m streamlit run app/chat_demo.py)
 Without a DagsHub token (local adapter folder instead of the registry):
