@@ -45,7 +45,7 @@ from pathlib import Path
 try:
     # ZeroGPU Spaces need the "spaces" package imported before torch and at least one function marked with
     # @spaces.GPU, otherwise the Space does not start. PromptGuard itself runs on the CPU, so this is a placeholder.
-    import spaces
+    import spaces  # pyright: ignore[reportMissingImports]  (only exists on Hugging Face ZeroGPU)
 
     @spaces.GPU
     def _zero_gpu_placeholder() -> None:
