@@ -10,3 +10,6 @@ pytest==9.2.0
 fastapi==0.170.1
 uvicorn==0.58.0
 httpx==0.29.0
+
+# Gradio app (deploy/gradio_space/app.py)
+gradio==6.34.0
