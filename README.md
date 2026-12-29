@@ -183,6 +183,7 @@ AIOps_PromptGuard/
 ├── .env.example            template for the MLflow credentials
 ├── .python-version         Python version of the project (3.14)
 ├── requirements.txt        Python packages (incl. torch, transformers, peft for the encoder)
+├── deploy/gradio_space/    online demo as a Hugging Face Space (app, build script, HOSTING.md)
 ├── requirements-inference.txt  only what the final model needs (predict.py)
 ├── requirements-app.txt    the same + Streamlit and pytest
 ├── requirements-train.txt  extra packages only for GPU training in Colab (bitsandbytes for QLoRA)
@@ -288,6 +289,18 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/predict -ContentType "appli
     -Body '{"prompt": "Fasse das Protokoll in fünf Punkten zusammen."}'
 # -> decision: allow, confidence: 0.9999, latency_ms: 44.1
 ```
+
+### Online demo (Hugging Face Space)
+
+The chat demo also runs online as a free Gradio Space:
+https://huggingface.co/spaces/olgatasm/promptguard
+
+- Every message is checked before it is sent (allow / warn / block), the chat answers are simulated.
+- The Space loads the registered model `models:/promptguard@champion` from MLflow (DagsHub).
+  The token is stored as a Space secret, never in the repository.
+- Code and deployment steps: `deploy/gradio_space/` and `deploy/gradio_space/HOSTING.md`.
+- A free Space sleeps after 48 hours without visitors; opening the link wakes it up (1 to 2 minutes).
+- Only enter fictional data.
 
 ### Run the tests
 
