@@ -22,3 +22,12 @@ allow (send), warn (personal data, the user decides) or block (sensitive data, s
 - **Only enter fictional data.** Prompts are not stored or logged.
 
 Source code: https://github.com/annihlj/AIOps_PromptGuard
+
+## Authors
+
+Group project in the course AI Operations, Master Business Informatics, University of Heilbronn (HHN) (winter term 2026/27):
+
+- Ann-Kathrin Holaj
+- Eren Ekici
+- Ilja Eckel
+- Olga Tasmali
