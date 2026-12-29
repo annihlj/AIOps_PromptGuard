@@ -1,0 +1,5 @@
+# Packages for the Hugging Face Space (Gradio is installed by the Space itself, see sdk_version in README.md).
+# Same pinned versions as requirements-inference.txt, so the model gives exactly the same decisions.
+# Small CPU version of torch (the free Space has no GPU):
+--extra-index-url https://download.pytorch.org/whl/cpu
+-r requirements-inference.txt
