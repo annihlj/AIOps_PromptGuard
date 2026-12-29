@@ -1,5 +1,21 @@
-# Packages for the Hugging Face Space (Gradio is installed by the Space itself, see sdk_version in README.md).
-# Same pinned versions as requirements-inference.txt, so the model gives exactly the same decisions.
-# Small CPU version of torch (the free Space has no GPU):
---extra-index-url https://download.pytorch.org/whl/cpu
--r requirements-inference.txt
+# Packages for the Hugging Face Space. Gradio is installed by the Space itself (sdk_version in README.md).
+# The Space only reads this one file, so all packages are listed here (no -r include).
+# Same pinned versions as requirements-inference.txt, except torch: ZeroGPU Spaces allow torch <= 2.13.0.
+# The model runs on the CPU (no function asks for a GPU), the decisions do not depend on this torch version.
+
+# Model: base model + LoRA adapter
+torch==2.13.0
+transformers==5.24.1
+tokenizers==0.23.3
+safetensors==0.8.0
+huggingface_hub==2.4.0
+peft==0.22.0
+accelerate==1.16.0
+
+# Data handling
+numpy==2.5.4
+pandas==3.1.1
+
+# Loading the model from the MLflow registry (DagsHub)
+mlflow==3.18.0
+python-dotenv==1.2.4

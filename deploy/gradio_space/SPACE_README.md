@@ -5,7 +5,7 @@ colorFrom: blue
 colorTo: green
 sdk: gradio
 sdk_version: 6.34.0
-python_version: "3.14"
+python_version: "3.12"
 app_file: app.py
 pinned: false
 short_description: Checks prompts for sensitive data before they are sent

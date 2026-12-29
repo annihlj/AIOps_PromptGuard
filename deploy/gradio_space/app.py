@@ -42,6 +42,24 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
+try:
+    # ZeroGPU Spaces need the "spaces" package imported before torch and at least one function marked with
+    # @spaces.GPU, otherwise the Space does not start. PromptGuard itself runs on the CPU, so this is a placeholder.
+    import spaces
+
+    @spaces.GPU
+    def _zero_gpu_placeholder() -> None:
+        pass
+
+    # On ZeroGPU torch reports a GPU even outside @spaces.GPU functions. PEFT would then try to load the
+    # LoRA adapter onto that GPU and fail ("No CUDA GPUs are available"). PromptGuard runs on the CPU,
+    # so torch is told that there is no GPU. The model and the decision rule are not changed.
+    import torch
+    torch.cuda.is_available = lambda: False
+    torch.cuda.device_count = lambda: 0
+except ImportError:                          # locally and on CPU Spaces the package is not installed
+    pass
+
 import gradio as gr
 
 HERE = Path(__file__).resolve().parent

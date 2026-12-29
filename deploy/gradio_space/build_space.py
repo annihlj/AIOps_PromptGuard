@@ -20,7 +20,6 @@ FILES = {
     "deploy/gradio_space/app.py": "app.py",
     "deploy/gradio_space/SPACE_README.md": "README.md",               # the Space needs its own README header
     "deploy/gradio_space/requirements-space.txt": "requirements.txt",  # the Space installs requirements.txt
-    "requirements-inference.txt": "requirements-inference.txt",
     "src/predict.py": "src/predict.py",
     "src/promptguard_model.py": "src/promptguard_model.py",
     "src/encoder_utils.py": "src/encoder_utils.py",

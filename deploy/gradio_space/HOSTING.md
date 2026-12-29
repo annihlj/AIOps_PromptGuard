@@ -11,8 +11,8 @@ From the project folder:
 
     python deploy/gradio_space/build_space.py
 
-This creates `build/gradio_space/` (ignored by git) with app.py, README.md, requirements.txt,
-requirements-inference.txt and the three model files in src/. It never contains `.env`.
+This creates `build/gradio_space/` (ignored by git) with app.py, README.md, requirements.txt
+and the three model files in src/. It never contains `.env`.
 
 ## 2. Create the Space
 
@@ -20,7 +20,8 @@ On huggingface.co: New Space
 - Space name: `promptguard`
 - License: MIT
 - SDK: Gradio, template Blank
-- Hardware: CPU Basic (free)
+- Hardware: CPU Basic (free). If only ZeroGPU can be chosen, that works too: the app runs on its CPU.
+  ZeroGPU needs Python 3.12 and torch <= 2.13.0, which is why requirements-space.txt pins torch 2.13.0.
 - Visibility: Public (so the demo link works without a Hugging Face account)
 
 ## 3. Add the secrets (Settings > Variables and secrets > New secret)
