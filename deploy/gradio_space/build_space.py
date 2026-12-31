@@ -23,6 +23,7 @@ FILES = {
     "src/predict.py": "src/predict.py",
     "src/promptguard_model.py": "src/promptguard_model.py",
     "src/encoder_utils.py": "src/encoder_utils.py",
+    "src/onnx_utils.py": "src/onnx_utils.py",                         # model version 2 (ONNX int8)
 }
 
 

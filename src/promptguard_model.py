@@ -21,10 +21,18 @@ Output (one row per prompt):  {"decision": "allow" | "warn" | "block",
                                "confidence": float,   probability of the chosen decision (0 to 1)
                                "latency_ms": float}   time for this prompt (tokenize + model + rule)
 
+RUNTIME (switched in promptguard_config.json, predict.py does not change)
+----------------------------------------------------------------------------
+    no "runtime" key (version 1)   PyTorch, float32: base model + LoRA adapter, merged when loading
+    "runtime": "onnx" (version 2)  ONNX Runtime with the exported model in "onnx_file" (src/onnx_utils.py),
+                                   "inference_quantization": "int8_dynamic" = int8 weights
+Both give the same output schema and use the same decision rule.
+
 NETWORK
 -------
-The base model xlm-roberta-base (about 1 GB) is not part of the adapter folder. On first use it is
-downloaded from Hugging Face at the revision in promptguard_config.json and then cached.
+Version 1: the base model xlm-roberta-base (about 1 GB) is not part of the adapter folder. On first use
+it is downloaded from Hugging Face at the revision in promptguard_config.json and then cached.
+Version 2: the .onnx file contains the whole model; only the tokenizer files of the folder are needed.
 """
 
 from __future__ import annotations
@@ -49,6 +57,8 @@ CLASSES = ["allow", "warn", "block"]
 INPUT_COLUMN = "prompt"
 OUTPUT_COLUMNS = ["decision", "confidence", "latency_ms"]
 ADAPTER_ARTIFACT = "adapter"   # name of the adapter folder inside the logged MLflow model
+RUNTIMES = {"torch", "onnx"}                      # "torch" = no "runtime" key (version 1)
+QUANTIZATIONS = {None, "int8_dynamic"}            # "inference_quantization" (only with runtime "onnx")
 
 
 def check_config(cfg: dict) -> None:
@@ -57,6 +67,14 @@ def check_config(cfg: dict) -> None:
     wrong = {key: (cfg.get(key), value) for key, value in expected.items() if cfg.get(key) != value}
     if wrong:
         raise ValueError(f"promptguard_config.json does not match the wrapper (found, expected): {wrong}")
+    runtime = cfg.get("runtime", "torch")
+    quantization = cfg.get("inference_quantization")
+    if runtime not in RUNTIMES or quantization not in QUANTIZATIONS:
+        raise ValueError(f"Unknown runtime / inference_quantization: {runtime!r} / {quantization!r}")
+    if runtime == "torch" and quantization is not None:
+        raise ValueError("inference_quantization needs runtime \"onnx\"")
+    if runtime == "onnx" and not cfg.get("onnx_file"):
+        raise ValueError("runtime \"onnx\" needs \"onnx_file\" in promptguard_config.json")
 
 
 class PromptGuardModel(mlflow.pyfunc.PythonModel):
@@ -70,9 +88,18 @@ class PromptGuardModel(mlflow.pyfunc.PythonModel):
     def load_from_dir(self, adapter_dir: str | Path) -> "PromptGuardModel":
         """Load directly from an adapter folder (fallback without MLflow, see src/predict.py)."""
         adapter_dir = Path(adapter_dir)
-        check_config(json.loads((adapter_dir / CONFIG_FILE).read_text(encoding="utf-8")))
-        # merge=True: the same setting as src/evaluate_own_prompts.py and src/measure_latency.py
-        self.model, self.tokenizer, self.cfg = load_model(adapter_dir, device="cpu", merge=True)
+        self.cfg = json.loads((adapter_dir / CONFIG_FILE).read_text(encoding="utf-8"))
+        check_config(self.cfg)
+        self.runtime = self.cfg.get("runtime", "torch")
+        if self.runtime == "onnx":
+            # version 2: ONNX Runtime (onnx_utils.py is copied into the logged model like encoder_utils.py)
+            from onnx_utils import OnnxEncoder
+            encoder = OnnxEncoder(adapter_dir)
+            self._proba = lambda texts: encoder.predict_proba(texts, MAX_LENGTH)
+        else:
+            # version 1. merge=True: the same setting as src/evaluate_own_prompts.py and src/measure_latency.py
+            model, tokenizer, _ = load_model(adapter_dir, device="cpu", merge=True)
+            self._proba = lambda texts: predict_proba(model, tokenizer, texts, MAX_LENGTH)
         return self
 
     # ---------------------------------------------------------------- prediction
@@ -89,7 +116,7 @@ class PromptGuardModel(mlflow.pyfunc.PythonModel):
     def predict_one(self, prompt: str) -> dict:
         """Decision for ONE prompt, with the time it took."""
         start = time.perf_counter()
-        proba = predict_proba(self.model, self.tokenizer, [prompt], MAX_LENGTH)
+        proba = self._proba([prompt])
         decision = str(predict_with_threshold(proba, CLASSES, BLOCK_THRESHOLD)[0])
         latency_ms = (time.perf_counter() - start) * 1000
         return {"decision": decision,

@@ -3,6 +3,7 @@
 Run from the project folder (packages from requirements-app.txt):
     python -m pytest tests/                                   # registered model models:/promptguard@champion
     PROMPTGUARD_ADAPTER_DIR=models/run_722a01b2/model python -m pytest tests/   # without a DagsHub token
+    PROMPTGUARD_MODEL_URI=models:/promptguard/2 python -m pytest tests/          # a new version before release
 
 The first run downloads the base model xlm-roberta-base from Hugging Face (internet needed once).
 This is NOT an evaluation: the official test set is not used.
@@ -45,7 +46,7 @@ def predictor() -> Predictor:
         return Predictor(adapter_dir=adapter_dir)
     if not _has_mlflow_login():
         pytest.skip("No MLflow login in .env: set PROMPTGUARD_ADAPTER_DIR to a local adapter folder.")
-    return Predictor()          # models:/promptguard@champion
+    return Predictor(model_uri=os.getenv("PROMPTGUARD_MODEL_URI"))   # default models:/promptguard@champion
 
 
 def test_model_loads(predictor):

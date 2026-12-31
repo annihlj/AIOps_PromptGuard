@@ -13,6 +13,8 @@ safetensors==0.8.0
 huggingface_hub==2.4.0
 peft==0.22.0
 accelerate==1.16.0
+# Model version 2: the same model exported to ONNX and quantized to int8 (src/onnx_utils.py)
+onnxruntime==1.32.0
 
 # Data handling
 numpy==2.5.4

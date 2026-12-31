@@ -4,6 +4,8 @@ Start from the project folder (packages from requirements-app.txt):
     uvicorn app.api:app --reload
 Without a DagsHub token (local adapter folder instead of the registry):
     PROMPTGUARD_ADAPTER_DIR=models/run_722a01b2/model uvicorn app.api:app --reload
+Another registered version than champion (e.g. to try a new version before it is released):
+    PROMPTGUARD_MODEL_URI=models:/promptguard/2 uvicorn app.api:app --reload
 Interactive documentation: http://127.0.0.1:8000/docs
 
 Endpoints:
@@ -63,22 +65,29 @@ class LoadedModel:
 def load_model() -> LoadedModel:
     """Loads the final model like the app and the smoke tests do.
 
-    PROMPTGUARD_ADAPTER_DIR set -> local adapter folder; otherwise models:/promptguard@champion from MLflow.
+    PROMPTGUARD_ADAPTER_DIR set -> local adapter folder; otherwise PROMPTGUARD_MODEL_URI from MLflow,
+    default models:/promptguard@champion.
     """
-    from predict import ALIAS, REGISTERED_MODEL, Predictor
+    from predict import Predictor
 
     adapter_dir = os.getenv("PROMPTGUARD_ADAPTER_DIR")
     if adapter_dir:
         predictor = Predictor(adapter_dir=adapter_dir)
         return LoadedModel(predictor, predictor.source, f"local adapter folder {adapter_dir}")
 
-    predictor = Predictor()
+    predictor = Predictor(model_uri=os.getenv("PROMPTGUARD_MODEL_URI"))
     version = None
     try:
-        from mlflow import MlflowClient
-        version = MlflowClient().get_model_version_by_alias(REGISTERED_MODEL, ALIAS).version
+        # "models:/promptguard@champion" -> version behind the alias, "models:/promptguard/2" -> "2"
+        name_part = predictor.source.removeprefix("models:/")
+        if "@" in name_part:
+            from mlflow import MlflowClient
+            name, alias = name_part.split("@", 1)
+            version = MlflowClient().get_model_version_by_alias(name, alias).version
+        elif "/" in name_part:
+            version = name_part.split("/", 1)[1]
     except Exception:                 # the model is loaded, only the version number is unknown
-        logger.warning("Could not read the model version of %s@%s", REGISTERED_MODEL, ALIAS)
+        logger.warning("Could not read the model version of %s", predictor.source)
     return LoadedModel(predictor, predictor.source, str(version) if version is not None else None)
 
 

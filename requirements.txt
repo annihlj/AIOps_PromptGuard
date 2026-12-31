@@ -27,3 +27,8 @@ torch==2.15.0
 transformers==5.24.1
 peft==0.22.0
 accelerate==1.16.0
+
+# Model version 2: export to ONNX and int8 quantization (src/onnx_utils.py, src/log_pyfunc_model.py --variant onnx_int8)
+onnxruntime==1.32.0
+onnx==1.24.0
+onnxscript==0.7.2

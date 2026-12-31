@@ -20,7 +20,7 @@ credentials, with a focus on **German** companies.
 1. [Project approach](#project-approach)
 2. [Current status and results](#current-status-and-results)
 3. [Repository structure](#repository-structure)
-4. [Use the final model](#use-the-final-model)
+4. [Use the final model](#use-the-final-model) · [Release a new model version](#release-a-new-model-version)
 5. [Getting started](#getting-started)
 6. [Data, policy and split](#data-policy-and-split)
 7. [Rules for training and evaluation](#rules-for-training-and-evaluation)
@@ -64,6 +64,7 @@ Google Colab (GPU training) · MLflow (DagsHub) · Streamlit · GitHub
 | M5 | Model comparison, encoder run 2 selected ([`milestone5_model_comparison.ipynb`](notebooks/milestone5_model_comparison.ipynb)) | done |
 | Final | Model frozen and registered, `predict.py`, smoke tests, Streamlit app | done |
 | Final | One evaluation on the official test set | open |
+| Final | Model version 2 (ONNX int8) compared with version 1, release process | done, not released ([details](#model-versions)) |
 
 **Final model:** encoder run 2, MLflow run `722a01b2e847445f81c44a83d37cad97`, registered as **`promptguard` version 1**
 (alias `champion`). How to use it: [Use the final model](#use-the-final-model).
@@ -174,12 +175,16 @@ AIOps_PromptGuard/
 │   ├── promptguard_model.py     final model as MLflow pyfunc model (input / output schema)
 │   ├── log_pyfunc_model.py      log that model to MLflow (one-off)
 │   ├── verify_pyfunc_model.py   check: same decisions as the training run on our own prompts
+│   ├── onnx_utils.py       model version 2: export to ONNX, int8 quantization, ONNX Runtime prediction
+│   ├── compare_versions.py compare two model versions (validation, own prompts, latency, release criteria)
+│   ├── release_model.py    register a version, move the aliases challenger / champion
 │   ├── predict.py          prediction only: loads the registered model
 │   ├── request_log.py      log_request() for the API (placeholder, filled in by package D)
 │   └── check_mlflow.py     test the connection to the MLflow server
 ├── tests/
 │   ├── test_smoke.py       smoke tests of the final model
-│   └── test_api.py         API tests: valid and invalid requests, error codes
+│   ├── test_api.py         API tests: valid and invalid requests, error codes
+│   └── test_model_config.py  checks of promptguard_config.json (runtime, int8)
 ├── .env.example            template for the MLflow credentials
 ├── .python-version         Python version of the project (3.14)
 ├── requirements.txt        Python packages (incl. torch, transformers, peft for the encoder)
@@ -313,6 +318,8 @@ python -m pytest tests/
   (empty prompt, field missing, number instead of text, too long text, no JSON) → 422, model not loaded → 503, model error
   → 500, and that `log_request()` is called without the prompt text. Its last test sends the three examples through the
   API with the real model.
+- `tests/test_model_config.py` checks that the wrapper accepts only known settings in `promptguard_config.json`
+  (runtime torch / onnx, int8).
 
 **App, API and tests without a DagsHub token:** set the adapter folder first, in the same terminal:
 
@@ -323,6 +330,91 @@ $env:PROMPTGUARD_ADAPTER_DIR = "models/run_722a01b2/model"     # Windows (PowerS
 ```bash
 export PROMPTGUARD_ADAPTER_DIR=models/run_722a01b2/model       # macOS / Linux
 ```
+
+**Another registered version than `champion`** (e.g. a new version before its release):
+`$env:PROMPTGUARD_MODEL_URI = "models:/promptguard/2"` (PowerShell) or `export PROMPTGUARD_MODEL_URI=models:/promptguard/2`.
+The smoke tests and the API then load this version.
+
+## Release a new model version
+
+Everything that should use "the" PromptGuard model loads **`models:/promptguard@champion`**: `src/predict.py`, the
+API, the Streamlit app and the online demo. A new version therefore only goes live when the alias `champion` is moved,
+and this is the last, deliberate step:
+
+| Step | Command | Result |
+|---|---|---|
+| 1. Build and log the new version | `python src/log_pyfunc_model.py --variant onnx_int8` | new packaging run in MLflow (not registered yet) |
+| 2. Check the packaging | `python src/verify_pyfunc_model.py --run-id <run id> --log` | the logged model decides exactly like the local one |
+| 3. Compare with the current version | `python src/compare_versions.py --log --v1-run <champion run> --v2-run <run id>` | validation, own prompts, latency side by side in both runs, release criteria PASS / FAIL |
+| 4. Register | `python src/release_model.py register --run-id <run id> --description "..."` | new version with alias `challenger`; `champion` is unchanged |
+| 5. Test the new version | `PROMPTGUARD_MODEL_URI=models:/promptguard/<n> python -m pytest tests/` | smoke tests and API tests on the new version |
+| 6. Decide | group meeting, based on step 3 | written down below (*Model versions*) and as description of the version |
+| 7. Release (only if agreed) | `python src/release_model.py promote --version <n> --yes` | `champion` points to the new version |
+| 8. Restart | API, Streamlit app, online demo (Space: *Settings → Restart*) | they load the model only at startup |
+
+**Roll back:** `python src/release_model.py promote --version <old n> --yes`, then restart as in step 8.
+`python src/release_model.py status` lists all versions and their aliases.
+
+**Rules:**
+- The official **test set is not used** for a new version; it was evaluated once for version 1. The comparison uses
+  the validation set, our own prompts and the latency on the **same laptop** for both versions.
+- **Release criteria** (fixed before measuring, checked by `src/compare_versions.py`). The new version must be
+  - *as good:* validation macro F1 at most 0.005 lower, recall block and recall block (de) at most 0.002 lower,
+    at least as many own block prompts caught, at most 1 % of the decisions different (validation and own prompts),
+  - *faster:* latency p95 at least 20 % lower.
+- Only if all criteria pass **and** the group agrees, `champion` is moved. Otherwise the version stays registered as
+  `challenger`, with the reason in its description.
+
+### Model versions
+
+| Version | What | Alias | Decision |
+|---|---|---|---|
+| 1 | encoder run 2 (XLM-R + LoRA), PyTorch float32 | `champion` | final model (Milestone 5) |
+| 2 | the same model on ONNX Runtime, int8 (`src/onnx_utils.py`) | `challenger` | **not released**: twice as fast, but fails 2 of 7 criteria (below) |
+
+**Version 2: what was done.** The trained model of version 1 was **not trained again**. It was exported to ONNX and
+its large matrix multiplications were quantized to 8-bit integers (dynamic int8, ONNX Runtime). The wrapper switches to
+it with three entries in `promptguard_config.json` (`"runtime": "onnx"`, `"onnx_file"`, `"inference_quantization":
+"int8_dynamic"`); `src/predict.py` is unchanged. Details and the reasons for each choice: `src/onnx_utils.py`.
+
+- **torch int8 was tried first and dropped:** on Windows, torch only has the `onednn` int8 backend; with it the model
+  was slower than float32 and changed about half of the decisions on our own prompts.
+- **Which layers:** the classification head and the output layers of every attention and feed-forward block stay
+  float32 (their inputs have outliers that 8 bits cannot represent). This was chosen on 3,000 validation texts, not on
+  our own prompts and never on the test set.
+- **One prompt at a time:** with dynamic int8 the result of a prompt depends on the other prompts in the same batch
+  (15 of 600 own prompts changed). The API checks one prompt per request, so version 2 is always evaluated and used
+  one prompt at a time.
+- **Online demo:** checked with the package versions of the Space (Python 3.12, torch 2.13, onnxruntime 1.32):
+  600 of 600 own prompts decided exactly as in our environment (on Windows; Linux itself was not tested).
+
+**Version 1 vs. version 2**, measured with `src/compare_versions.py` on the same laptop (AMD CPU, 8 torch threads,
+Windows 11), both through the same wrapper; full table in [reports/compare_v1_v2.csv](reports/compare_v1_v2.csv) and
+in MLflow (packaging runs `38255d00…` and `ec62f4a6…`, same metric names):
+
+| | Version 1 (PyTorch float32) | Version 2 (ONNX int8) | Criterion | |
+|---|---|---|---|---|
+| Validation macro F1 (31,937 texts) | 0.9692 | 0.9649 | at most 0.005 lower | PASS |
+| Validation recall block | 0.9929 | 0.9913 | at most 0.002 lower | PASS |
+| Validation recall block (de) | 0.9927 | 0.9899 | at most 0.002 lower | **FAIL** |
+| Validation decisions different from v1 | – | 284 (0.89 %) | at most 1 % | PASS |
+| Own prompts correct | 548 of 600 | 545 of 600 | – | |
+| Own prompts: block caught | 179 of 200 | 179 of 200 | at least as many | PASS |
+| Own prompts: warn let through (allow) | 5 of 200 | 6 of 200 | – | |
+| Own prompts decisions different from v1 | – | 14 (2.3 %) | at most 1 % | **FAIL** |
+| Latency p50 / p95 (1,000 prompts × 3 rounds) | 69 / 93 ms | **26 / 42 ms** | p95 at least 20 % lower | PASS |
+| Model weights | 1,068 MB (base model + adapter) | 918 MB | – | |
+
+The CPU run of version 1 reproduces the metrics logged in the training run (GPU): validation within 0.002, own prompts
+exactly. The official test set was not used.
+
+**Decision: version 1 stays `champion`, version 2 stays `challenger`.** Version 2 is 55 % faster, but it fails two of
+the release criteria agreed before measuring: it misses more German block texts on the validation set (recall block
+(de) 0.9927 → 0.9899, i.e. about 28 more of 10,000 German block texts let through), and it decides 2.3 % of our own
+prompts differently from the version the official test set was evaluated with. Blocking sensitive data is the main
+goal of PromptGuard, and version 1 already meets the latency target, so the speed gain does not outweigh the lower
+recall. *To be confirmed by the group.* If speed becomes more important later (e.g. on a slower server), version 2 can
+be released with `python src/release_model.py promote --version 2 --yes` without any other change.
 
 ## Getting started
 

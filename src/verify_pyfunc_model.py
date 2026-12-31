@@ -12,6 +12,11 @@ Data: our 600 own German prompts (data/own_prompts.csv). NOT the official test s
    (548 of 600) and its artifact own_prompts_wrong.csv (the wrong v1 prompts).
 2. Candidate = the logged pyfunc model, loaded from MLflow like src/predict.py does, one prompt at a time.
 3. Passed only if all 600 decisions are identical.
+
+Version 2 (packaging run with the tag model_variant = onnx_int8): int8 is ALLOWED to decide a few prompts
+differently from the training run; how many is measured by src/compare_versions.py. Here the reference is
+the locally built folder models/promptguard_v2_onnx_int8 (ONNX Runtime, in batches): the check proves that
+logging / loading from MLflow changed nothing.
 """
 
 from __future__ import annotations
@@ -31,6 +36,47 @@ from log_pyfunc_model import ADAPTER_DIR, SOURCE_RUN_ID                       # 
 from predict import Predictor                                                 # noqa: E402
 
 REPORT = PROJECT_DIR / "reports" / "final_pyfunc_own_prompts_check.csv"
+REPORT_V2 = PROJECT_DIR / "reports" / "v2_onnx_int8_pyfunc_own_prompts_check.csv"
+V2_DIR = PROJECT_DIR / "models" / "promptguard_v2_onnx_int8"
+
+
+def verify_v2(args, candidate: Predictor, own: pd.DataFrame) -> None:
+    """Version 2: the logged model must decide exactly like the locally built ONNX int8 folder."""
+    # Load onnx_utils from THIS repository under its own name: loading the logged model has already imported
+    # the copy stored in the model ("onnx_utils"), and Python would reuse that copy.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("onnx_utils_repo", PROJECT_DIR / "src" / "onnx_utils.py")
+    repo_onnx_utils = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(repo_onnx_utils)
+    OnnxEncoder = repo_onnx_utils.OnnxEncoder
+    prompts, expected = own["prompt"].tolist(), own["expected_decision"].to_numpy()
+    cand = pd.DataFrame(candidate.predict(prompts))
+    encoder = OnnxEncoder(V2_DIR)
+    proba = encoder.predict_proba(prompts, encoder.cfg["max_length"])
+    ref = predict_with_threshold(proba, encoder.cfg["classes"], encoder.cfg["block_threshold"])
+    same = cand["decision"].to_numpy() == ref
+    ref_conf = proba[np.arange(len(ref)), [encoder.cfg["classes"].index(d) for d in ref]]
+    max_diff = float(np.abs(cand["confidence"].to_numpy() - ref_conf).max())
+    correct = int((cand["decision"].to_numpy() == expected).sum())
+    print(f"\nReference (local folder {V2_DIR.name}): {int((ref == expected).sum())} of {len(own)} correct")
+    print(f"pyfunc model:                  {correct} of {len(own)} correct")
+    print(f"identical decisions:           {int(same.sum())} of {len(own)}")
+    print(f"max. difference of confidence: {max_diff:.2e}  (logged vs. local model)")
+    REPORT_V2.parent.mkdir(exist_ok=True)
+    own[["id", "version", "expected_decision"]].assign(
+        reference=ref, pyfunc=cand["decision"], confidence=cand["confidence"].round(4), identical=same
+    ).to_csv(REPORT_V2, index=False)
+    print(f"Saved: {REPORT_V2.relative_to(PROJECT_DIR)}")
+    if not same.all():
+        print(f"\nCHECK FAILED: {int((~same).sum())} decisions differ between the logged model and the local folder.")
+        raise SystemExit(1)
+    print("\nCHECK PASSED: the logged version 2 decides exactly like the locally built int8 model.")
+    if args.log:
+        client = mlflow.MlflowClient()
+        client.set_tag(args.run_id, "own_prompts_check", f"passed: {correct}/{len(own)} correct, "
+                                                         f"{int(same.sum())}/{len(own)} identical to {V2_DIR.name}")
+        client.set_tag(args.run_id, "own_prompts_check_max_conf_diff", f"{max_diff:.2e}")
+        print("Result written as tags to the packaging run.")
 
 
 def logged_model_uri(run_id: str) -> str:
@@ -69,6 +115,9 @@ def main() -> None:
     if client.get_run(args.run_id).data.tags.get("source_run_id") != SOURCE_RUN_ID:
         raise SystemExit(f"Run {args.run_id} is not a packaging run of {SOURCE_RUN_ID}.")
     print(f"pyfunc model: {candidate.source}")
+    if client.get_run(args.run_id).data.tags.get("model_variant") == "onnx_int8":
+        verify_v2(args, candidate, own)
+        return
     cand = pd.DataFrame(candidate.predict(prompts))
 
     # ---- reference: original code path on the adapter of the training run

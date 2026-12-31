@@ -1,0 +1,15 @@
+id,version,style,expected_decision,v1,v2
+13,v1,formal,allow,block,warn
+38,v1,formal,allow,warn,block
+72,v1,formal,warn,warn,block
+99,v1,casual,block,block,warn
+197,v1,formal,block,block,warn
+265,v2,formal,allow,warn,allow
+312,v2,formal,allow,warn,block
+368,v2,casual,warn,warn,allow
+389,v2,formal,warn,warn,block
+393,v2,casual,warn,warn,block
+483,v2,formal,block,block,warn
+578,v2,formal,block,warn,block
+585,v2,formal,block,warn,block
+599,v2,formal,block,warn,block

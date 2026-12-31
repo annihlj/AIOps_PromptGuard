@@ -12,7 +12,7 @@ From the project folder:
     python deploy/gradio_space/build_space.py
 
 This creates `build/gradio_space/` (ignored by git) with app.py, README.md, requirements.txt
-and the three model files in src/. It never contains `.env`.
+and the model files in src/. It never contains `.env`.
 
 ## 2. Create the Space
 
