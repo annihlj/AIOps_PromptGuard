@@ -14,6 +14,7 @@ Endpoints:
 
 Status codes of /predict:
     200  ok
+    400  unreadable request body
     422  wrong input: field missing, not a string, empty / only spaces, longer than MAX_PROMPT_CHARS, no JSON
     500  the model failed on this prompt
     503  the model could not be loaded at startup
@@ -22,7 +23,7 @@ The model is loaded ONCE at startup, not per request. If loading fails, the API 
 /health then reports "degraded" and /predict answers 503.
 
 Privacy: the prompt text is never written to a log or a file and is not repeated in error messages.
-log_request() (src/request_log.py, package D) only gets the decision, confidence, latency and the prompt length.
+Only prediction metadata or a fixed error category goes to src/request_log.py.
 """
 
 from __future__ import annotations
@@ -38,8 +39,10 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -110,8 +113,8 @@ class PredictRequest(BaseModel):
 
 class PredictResponse(BaseModel):
     decision: Literal["allow", "warn", "block"]
-    confidence: float
-    latency_ms: float
+    confidence: float = Field(ge=0, le=1, allow_inf_nan=False)
+    latency_ms: float = Field(ge=0, allow_inf_nan=False)
 
 
 class HealthResponse(BaseModel):
@@ -120,6 +123,20 @@ class HealthResponse(BaseModel):
     model_source: str | None
     model_version: str | None
     max_prompt_chars: int
+
+
+def _record(model: LoadedModel | None, *, result: PredictResponse | None = None,
+            error: str | None = None) -> None:
+    """Monitoring failures must never change the API response."""
+    try:
+        version = model.version if model else None
+        if result is None:
+            request_log.log_request(model_version=version, error=error)
+        else:
+            request_log.log_request(model_version=version, decision=result.decision,
+                                    confidence=result.confidence, latency_ms=result.latency_ms)
+    except Exception:
+        logger.warning("Could not write request metadata")
 
 
 # ---------- app ----------
@@ -142,11 +159,23 @@ def create_app(loader: Callable[[], LoadedModel] = load_model) -> FastAPI:
                   lifespan=lifespan)
     model_lock = threading.Lock()         # one prediction at a time on the shared model
 
+    @app.exception_handler(400)
+    async def unreadable_body(request: Request, exc: HTTPException) -> Response:
+        # Undecodable bytes may fail during body parsing, before schema validation.
+        if request.method == "POST" and request.scope.get("endpoint") is predict:
+            await run_in_threadpool(_record, request.app.state.model, error="invalid_input")
+        return await http_exception_handler(request, exc)
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         # like FastAPI's default 422 answer, but WITHOUT the "input" field: the prompt is not echoed back
         errors = [{"loc": list(e.get("loc", [])), "msg": e.get("msg", ""), "type": e.get("type", "")}
                   for e in exc.errors()]
+        # FastAPI rejects these before the endpoint runs. Never pass exc or the body to the log.
+        if request.method == "POST" and request.scope.get("endpoint") is predict:
+            too_long = any(e["type"] == "string_too_long" for e in errors)
+            await run_in_threadpool(_record, request.app.state.model,
+                                    error="prompt_too_long" if too_long else "invalid_input")
         return JSONResponse(status_code=422, content={"detail": errors})
 
     @app.get("/health", response_model=HealthResponse)
@@ -159,11 +188,13 @@ def create_app(loader: Callable[[], LoadedModel] = load_model) -> FastAPI:
                               max_prompt_chars=MAX_PROMPT_CHARS)
 
     @app.post("/predict", response_model=PredictResponse,
-              responses={422: {"description": "Wrong input"}, 500: {"description": "Prediction failed"},
+              responses={400: {"description": "Unreadable body"}, 422: {"description": "Wrong input"},
+                         500: {"description": "Prediction failed"},
                          503: {"description": "Model not loaded"}})
     def predict(body: PredictRequest, request: Request) -> PredictResponse:
         model: LoadedModel | None = request.app.state.model
         if model is None:
+            _record(model, error="model_unavailable")
             raise HTTPException(status_code=503, detail="Model not loaded, see GET /health")
 
         try:
@@ -173,16 +204,12 @@ def create_app(loader: Callable[[], LoadedModel] = load_model) -> FastAPI:
                                      confidence=round(float(row["confidence"]), 4),
                                      latency_ms=round(float(row["latency_ms"]), 1))
         except Exception:
-            logger.exception("Prediction failed (prompt not logged)")
+            # A model exception can include the original input. Never log its message or traceback.
+            logger.error("Prediction failed")
+            _record(model, error="prediction_failed")
             raise HTTPException(status_code=500, detail="Prediction failed") from None
 
-        try:
-            request_log.log_request(decision=result.decision, confidence=result.confidence,
-                                    latency_ms=result.latency_ms, prompt_chars=len(body.prompt),
-                                    model_version=model.version)
-        except Exception:                 # logging must never break a prediction
-            logger.warning("log_request failed", exc_info=True)
-
+        _record(model, result=result)
         return result
 
     return app

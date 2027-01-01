@@ -1,22 +1,52 @@
-"""Request logging for the PromptGuard API (placeholder until package D is done).
-
-The API (app/api.py) calls log_request() once per successful /predict request. Package D fills in
-this function (e.g. write to a file or MLflow); the API does not need to change for that.
-
-Privacy: the prompt text is NEVER passed to this function. Only the result of the check is logged.
-"""
+"""One private JSON line per POST /predict. Never pass a request body or exception here."""
 
 from __future__ import annotations
 
+import json
+import os
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
 
-def log_request(decision: str, confidence: float, latency_ms: float, prompt_chars: int,
-                model_version: str | None) -> None:
-    """Log one /predict request. Placeholder: does nothing yet (package D).
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+DECISIONS = ("allow", "warn", "block")
+ERRORS = ("invalid_input", "prompt_too_long", "prediction_failed", "model_unavailable")
+_write_lock = threading.Lock()
 
-    decision       "allow" | "warn" | "block"
-    confidence     probability of this decision (0..1)
-    latency_ms     model time for this prompt in milliseconds
-    prompt_chars   length of the prompt in characters (not the text itself)
-    model_version  model version that made the decision (see GET /health)
-    """
-    return None
+
+def log_path() -> Path:
+    """API and dashboard use the same path even when started from different directories."""
+    return PROJECT_DIR / os.getenv("PROMPTGUARD_LOG_PATH", "logs/requests.jsonl")
+
+
+def log_request(*, model_version: str | None, decision: str | None = None,
+                confidence: float | None = None, latency_ms: float | None = None,
+                error: str | None = None) -> None:
+    """Append metadata only. Failed predictions have no decision, confidence or model time."""
+    if error is None:
+        if decision not in DECISIONS or confidence is None or latency_ms is None:
+            raise ValueError("Missing or invalid prediction")
+        if not 0 <= confidence <= 1 or latency_ms < 0:
+            raise ValueError("Invalid prediction metrics")
+    elif error not in ERRORS or any(v is not None for v in (decision, confidence, latency_ms)):
+        raise ValueError("Invalid prediction error")
+
+    # The API's local version string contains a machine-specific directory. Keep it private.
+    if model_version and model_version.startswith("local adapter folder "):
+        model_version = "local"
+    row = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "request_id": str(uuid4()),
+        "decision": decision,
+        "confidence": confidence,
+        "latency_ms": latency_ms,
+        "model_version": model_version,
+        "error": error,
+    }
+    line = json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n"
+    path = log_path()
+    with _write_lock:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as file:
+            file.write(line)

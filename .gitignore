@@ -31,3 +31,6 @@ mlflow.db
 .env
 
 build/
+
+# Local request metadata (never commit runtime logs)
+/logs/

@@ -10,6 +10,7 @@ smoke tests when there is neither an MLflow login in .env nor PROMPTGUARD_ADAPTE
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -43,6 +44,14 @@ def _client(predictor=None, fail_loading: bool = False) -> TestClient:
             raise RuntimeError("model could not be loaded")
         return LoadedModel(predictor or FakePredictor(), source="fake", version="7")
     return TestClient(create_app(loader=loader))
+
+
+@pytest.fixture(autouse=True)
+def log_file(tmp_path, monkeypatch):
+    """Keep all test requests, including real-model checks, out of the monitoring log."""
+    path = tmp_path / "requests.jsonl"
+    monkeypatch.setenv("PROMPTGUARD_LOG_PATH", str(path))
+    return path
 
 
 @pytest.fixture
@@ -111,6 +120,12 @@ def test_predict_invalid_input(client, predictor, body):
     assert predictor.prompts == []                   # the model was not called
 
 
+def test_unreadable_body_logged_once(client, log_file):
+    response = client.post("/predict", content=b"\x80", headers={"Content-Type": "application/json"})
+    assert response.status_code == 400
+    assert json.loads(log_file.read_text())["error"] == "invalid_input"
+
+
 def test_predict_body_not_json(client):
     response = client.post("/predict", content="prompt=Hallo", headers={"Content-Type": "application/json"})
     assert response.status_code == 422
@@ -134,7 +149,7 @@ def test_wrong_method(client):
 
 # ---------- model problems -> 503 / 500 ----------
 
-def test_model_not_loaded():
+def test_model_not_loaded(log_file):
     with _client(fail_loading=True) as client:       # the API still starts
         response = client.post("/predict", json={"prompt": "Hallo"})
         assert response.status_code == 503
@@ -142,13 +157,16 @@ def test_model_not_loaded():
         assert health.status_code == 200
         assert health.json()["status"] == "degraded"
         assert health.json()["model_loaded"] is False
+        row = json.loads(log_file.read_text())
+        assert row["error"] == "model_unavailable" and row["model_version"] is None
 
 
-def test_prediction_fails():
+def test_prediction_fails(log_file):
     with _client(FakePredictor(fail=True)) as client:
         response = client.post("/predict", json={"prompt": "Hallo"})
         assert response.status_code == 500
         assert response.json() == {"detail": "Prediction failed"}
+        assert json.loads(log_file.read_text())["error"] == "prediction_failed"
 
 
 # ---------- log_request() (package D) ----------
@@ -157,13 +175,31 @@ def test_log_request_called_without_prompt(client, logged):
     prompt = "Meine PIN ist 4711"
     client.post("/predict", json={"prompt": prompt})
     assert logged == [{"decision": "warn", "confidence": 0.8765, "latency_ms": 12.3,
-                       "prompt_chars": len(prompt), "model_version": "7"}]
+                       "model_version": "7"}]
     assert prompt not in str(logged)
 
 
-def test_log_request_not_called_on_invalid_input(client, logged):
+def test_log_request_on_invalid_input(client, logged):
     client.post("/predict", json={"prompt": ""})
-    assert logged == []
+    assert logged == [{"error": "invalid_input", "model_version": "7"}]
+
+
+def test_one_private_row_per_prediction(client, log_file):
+    client.get("/health")
+    client.get("/predict")
+    client.post("/predict", json={"prompt": "private text"})
+    client.post("/predict", json={"prompt": "private text" * MAX_PROMPT_CHARS})
+    client.post("/predict", content="{", headers={"Content-Type": "application/json"})
+    contents = log_file.read_text()
+    assert "private text" not in contents
+    rows = [json.loads(line) for line in contents.splitlines()]
+    assert [r["error"] for r in rows] == [None, "prompt_too_long", "invalid_input"]
+    assert len({r["request_id"] for r in rows}) == 3
+    for row in rows:
+        assert set(row) == {"timestamp", "request_id", "decision", "confidence",
+                            "latency_ms", "model_version", "error"}
+    for row in rows[1:]:
+        assert row["decision"] is row["confidence"] is row["latency_ms"] is None
 
 
 def test_log_request_failure_does_not_break_predict(client, monkeypatch):
@@ -172,6 +208,7 @@ def test_log_request_failure_does_not_break_predict(client, monkeypatch):
     monkeypatch.setattr(api.request_log, "log_request", broken)
     response = client.post("/predict", json={"prompt": "Hallo"})
     assert response.status_code == 200
+    assert client.post("/predict", json={}).status_code == 422
 
 
 # ---------- real model (skipped without model access) ----------

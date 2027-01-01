@@ -146,6 +146,8 @@ AIOps_PromptGuard/
 ├── .streamlit/config.toml  colours and settings of the app
 ├── app/
 │   ├── api.py              REST API (FastAPI): POST /predict, GET /health
+│   ├── chat_demo.py        chat with optional API connection
+│   ├── monitoring.py       Streamlit dashboard for the API request log
 │   └── streamlit_app.py    demo app (Streamlit)
 ├── config/
 │   └── policy.yaml         PII label → allow / warn / block
@@ -179,7 +181,8 @@ AIOps_PromptGuard/
 │   ├── compare_versions.py compare two model versions (validation, own prompts, latency, release criteria)
 │   ├── release_model.py    register a version, move the aliases challenger / champion
 │   ├── predict.py          prediction only: loads the registered model
-│   ├── request_log.py      log_request() for the API (placeholder, filled in by package D)
+│   ├── request_log.py      one JSON line per prediction request
+│   ├── monitoring_metrics.py   read the log and aggregate model and traffic metrics
 │   └── check_mlflow.py     test the connection to the MLflow server
 ├── tests/
 │   ├── test_smoke.py       smoke tests of the final model
@@ -266,13 +269,14 @@ Status codes of `/predict`:
 | Code | When |
 |---|---|
 | 200 | ok |
+| 400 | unreadable body, e.g. invalid text encoding |
 | 422 | wrong input: field `prompt` missing, not a string (e.g. a number), empty or only spaces, longer than 4000 characters, no JSON |
 | 500 | the model failed on this prompt |
 | 503 | the model could not be loaded at startup (`/health` then shows `"status": "degraded"`) |
 
 The length limit can be changed with the environment variable `PROMPTGUARD_MAX_PROMPT_CHARS` (default 4000). Prompt texts are
-**not logged** and not repeated in error messages; `log_request()` in [src/request_log.py](src/request_log.py) only gets
-decision, confidence, response time and prompt length.
+**never logged** or repeated in error messages. [Request logging](src/request_log.py) records only the metadata
+listed under [Monitoring](#monitoring).
 
 **Example requests** (in a second terminal while the API runs):
 
@@ -294,6 +298,53 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/predict -ContentType "appli
     -Body '{"prompt": "Fasse das Protokoll in fünf Punkten zusammen."}'
 # -> decision: allow, confidence: 0.9999, latency_ms: 44.1
 ```
+
+### Monitoring
+
+Run these commands in **three terminals** in the project folder, each with the virtual environment active.
+Install `requirements-app.txt` once first. The dashboard reads a local file and needs no MLflow credentials.
+
+```bash
+# 1. Start the API with the registered champion
+python -m uvicorn app.api:app --host 127.0.0.1 --port 8000 --no-access-log
+
+# 2. Open the chat in API mode (macOS, Linux or Git Bash)
+PROMPTGUARD_API_URL=http://127.0.0.1:8000 python -m streamlit run app/chat_demo.py --server.port 8501
+
+# 3. Open the dashboard
+python -m streamlit run app/monitoring.py --server.port 8502
+```
+
+For PowerShell, use `$env:PROMPTGUARD_API_URL="http://127.0.0.1:8000"` before the second command and
+start that command at `python`. Check [health](http://127.0.0.1:8000/health) for `model_loaded` and
+`model_version`. Use the [chat](http://localhost:8501) and click **Reload log** in
+[PromptGuard Monitoring](http://localhost:8502). Each API check counts once, including a draft checked
+before sending. The standalone app, direct model calls, the hosted Space and health checks do not enter this log.
+
+**Data source.** The API creates `logs/requests.jsonl` on the first `POST /predict`. Git ignores this directory.
+To choose another location, set `PROMPTGUARD_LOG_PATH` to the same file in both API and dashboard environments.
+Relative paths start at the repository root. Until traffic arrives, the dashboard shows zero requests and
+leaves unmeasured rates and latencies blank. It never generates traffic or loads sample data.
+
+Each line has seven fields. The API assigns a UTC `timestamp` and a random UUID `request_id`. It records the
+loaded `model_version`, the returned `decision`, `confidence` and `latency_ms`, and an `error` category.
+A successful request has a null error. A failed request has null decision, confidence and latency.
+Possible errors are `invalid_input`, `prompt_too_long`, `prediction_failed` and `model_unavailable`.
+The log contains no prompt text, prompt length, exception messages or local adapter paths.
+Logging failures leave the API response unchanged. The dashboard counts and skips unreadable lines.
+
+- The date and model filters apply to all API metrics. Daily traffic and error rate include all logged
+  requests. The error rate is the fraction that failed, including input errors. The 2% marker is a visual reference.
+- Allow, warn and block shares, mean confidence and p95 use **successful predictions only**. The p95 is the
+  95th percentile of individual model times, excluding HTTP and queue time. The target is **below 100 ms**.
+- A local adapter appears as **Local**. An unavailable or unidentified model appears as **Unknown**.
+  Registered versions appear separately. To collect v2 traffic, stop the API in terminal 1, then run
+  `PROMPTGUARD_MODEL_URI=models:/promptguard/2 python -m uvicorn app.api:app --port 8000` with
+  `PROMPTGUARD_ADAPTER_DIR` unset. Confirm version 2 in health. Use the same chat and reload the dashboard.
+  Restart with the original command to return to the champion. This does not move an MLflow alias.
+- The dashboard reads only API request metadata during normal use. Opening **Offline validation benchmark**
+  loads [the team's measured v1/v2 comparison](reports/compare_v1_v2.csv) separately. Those measurements
+  never contribute to API statistics. API tests use temporary logs.
 
 ### Online demo (Hugging Face Space)
 
