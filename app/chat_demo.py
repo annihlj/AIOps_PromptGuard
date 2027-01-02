@@ -151,6 +151,26 @@ def check(text: str) -> dict:
         return {"error": "PromptGuard-API ist nicht erreichbar."}
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def version_label() -> str:
+    """Which model version is running: from GET /health of the API, or from the registry alias."""
+    version = None
+    try:
+        if API_URL:
+            with urllib.request.urlopen(f"{API_URL}/health", timeout=5) as response:
+                version = json.loads(response.read().decode("utf-8")).get("model_version")
+        elif os.getenv("PROMPTGUARD_ADAPTER_DIR"):
+            version = "local"
+        else:
+            from mlflow import MlflowClient
+            version = MlflowClient().get_model_version_by_alias("promptguard", "champion").version
+    except Exception:                        # the model works, only the version number is unknown
+        pass
+    if version and str(version).startswith("local"):
+        return "lokales Modell"
+    return f"Modell v{version}" if version else "Modell unbekannt"
+
+
 # ------------------------------------------------------------------ state
 def state():
     s = st.session_state
@@ -231,12 +251,12 @@ def sidebar() -> None:
 
 
 def top_bar() -> None:
-    left, right = st.columns([5, 2], vertical_alignment="center")
+    left, right = st.columns([4, 3], vertical_alignment="center")
     left.markdown('<span class="cd-title">' + ("Chat" if state()["messages"] else "Neuer Chat") + "</span>",
                   unsafe_allow_html=True)
     with right, st.container(horizontal=True, horizontal_alignment="right", gap="small"):
-        st.markdown('<span class="cd-guard"><span class="cd-dot"></span>PromptGuard aktiv</span>',
-                    unsafe_allow_html=True)
+        st.markdown('<span class="cd-guard" title="Modellversion aus der MLflow-Registry"><span class="cd-dot">'
+                    f'</span>PromptGuard aktiv · {version_label()}</span>', unsafe_allow_html=True)
         with st.popover("?", help="Was bedeuten die Farben?"):
             st.markdown(LEGEND)
     st.divider()
