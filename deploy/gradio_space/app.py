@@ -9,6 +9,9 @@ Use the FastAPI service (app/api.py) instead of loading the model in the app:
     PROMPTGUARD_API_URL=http://127.0.0.1:8000 python deploy/gradio_space/app.py
 Without a DagsHub token (local adapter folder instead of the registry):
     PROMPTGUARD_ADAPTER_DIR=models/run_722a01b2/model python deploy/gradio_space/app.py
+Another registered version instead of the champion, e.g. to test a new version before its release:
+    PROMPTGUARD_MODEL_URI=models:/promptguard/2 python deploy/gradio_space/app.py
+On a Space this is a variable (Settings > Variables and secrets > New variable), best on a copy of the Space.
 
 On the Space the model is loaded once at startup from models:/promptguard@champion. The DagsHub
 token comes from the Space secrets (MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME, MLFLOW_TRACKING_PASSWORD),
@@ -21,20 +24,28 @@ How it works
        warn   -> "Trotzdem senden" or "Bearbeiten"
        block  -> sending is locked until the text is changed
   3. Sent messages only get a small grey tick. Confidence and latency are hidden behind "Details".
+  4. The top bar shows which model version is running (e.g. "Modell v1"), so a release or a rollback
+     can be seen directly after the restart.
+  5. "Details" also shows live statistics since the start of the app: number of checks, share of
+     allow / warn / block and the p95 response time (target below 100 ms).
 
 What is real and what is not
   - REAL: the decision, confidence and latency come from the registered PromptGuard model.
   - SIMULATED: there is no external AI service. The answers are fixed demo texts, marked as simulated.
     Company "Corvia", user "Helen" and the chat history in the sidebar are fictional.
 
-Privacy: drafts and messages only live in the open browser session. Nothing is written to a file,
+Privacy: drafts and messages only live in the open browser session. The live statistics keep only
+decision and response time in memory (no texts) and are gone after a restart. Nothing is written to a file,
 printed or logged by this app, and nothing is sent to an external AI service.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
+import threading
+from collections import Counter, deque
 import sys
 import urllib.error
 import urllib.request
@@ -121,11 +132,13 @@ LEGEND = f"""
 <p class="cd-small">Die Prüfung macht ein KI-Modell. Es kann sich irren, z. B. erkennt es Passwörter im Alltagsstil
 („Kaffeebohne#42“) oft nur als Warn. <b>Gib in dieser Demo nur fiktive Daten ein.</b></p>
 """
-TOP_BAR = f"""
+def top_bar(version_label: str) -> str:
+    return f"""
 <div class="cd-top">
   <span class="cd-title">Chat</span>
   <div class="cd-top-right">
-    <span class="cd-guard"><span class="cd-dot"></span>PromptGuard aktiv</span>
+    <span class="cd-guard" title="Modellversion aus der MLflow-Registry"><span class="cd-dot"></span>PromptGuard aktiv
+      <span class="cd-version">· {escape(version_label)}</span></span>
     <details class="cd-help">
       <summary title="Was bedeuten die Farben?">?</summary>
       <div class="cd-popover">{LEGEND}</div>
@@ -149,6 +162,9 @@ footer {display: none !important;}
 .cd-title {font-weight: 600; font-size: 1.05rem;}
 .cd-guard {display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.8rem;
            color: var(--body-text-color-subdued);}
+.cd-version {color: var(--body-text-color-subdued);}
+.cd-stats {font-size: 0.8rem; line-height: 1.55; margin-top: 0.4rem;}
+.cd-stats b {font-weight: 600;}
 .cd-dot {width: 0.55rem; height: 0.55rem; border-radius: 50%; background: #3fb27f; display: inline-block;}
 .cd-hello {text-align: center; width: min(560px, 90%); margin: 0 auto;}
 .cd-hello h1 {font-size: 2rem; font-weight: 600; margin: 0; letter-spacing: -0.02em;}
@@ -254,23 +270,108 @@ THEME = gr.themes.Base(
 # ------------------------------------------------------------------ model (API or direct)
 _predictor = None
 _load_error = None
+MODEL_URI = os.getenv("PROMPTGUARD_MODEL_URI") or None          # default: models:/promptguard@champion
+_model_version = None
 
 
 def load_predictor():
     """Loads the model once per server process (only used without API)."""
-    global _predictor, _load_error
+    global _predictor, _load_error, _model_version
     if _predictor is None and _load_error is None:
         try:
             from predict import Predictor
             adapter_dir = os.getenv("PROMPTGUARD_ADAPTER_DIR")
-            _predictor = Predictor(adapter_dir=adapter_dir) if adapter_dir else Predictor()  # @champion
+            if adapter_dir:
+                _predictor, _model_version = Predictor(adapter_dir=adapter_dir), "local"
+            else:
+                _predictor = Predictor(model_uri=MODEL_URI)
+                _model_version = registry_version(_predictor.source)
         except BaseException as error:       # SystemExit from predict.py if the token is missing
             _load_error = str(error) or type(error).__name__
     return _predictor
 
 
+def registry_version(model_uri: str) -> str | None:
+    """"models:/promptguard@champion" -> version behind the alias, "models:/promptguard/2" -> "2" (as in app/api.py)."""
+    try:
+        name_part = model_uri.removeprefix("models:/")
+        if "@" in name_part:
+            from mlflow import MlflowClient
+            name, alias = name_part.split("@", 1)
+            return str(MlflowClient().get_model_version_by_alias(name, alias).version)
+        if "/" in name_part:
+            return name_part.split("/", 1)[1]
+    except Exception:                        # the model works, only the version number is unknown
+        pass
+    return None
+
+
+def api_version() -> str | None:
+    """Model version reported by the FastAPI service (GET /health)."""
+    try:
+        with urllib.request.urlopen(f"{API_URL}/health", timeout=5) as response:
+            return json.loads(response.read().decode("utf-8")).get("model_version")
+    except Exception:
+        return None
+
+
+def version_label() -> str:
+    version = api_version() if API_URL else (load_predictor() and _model_version)
+    if version == "local" or (version and version.startswith("local")):
+        return "lokales Modell"
+    return f"Modell v{version}" if version else "Modell unbekannt"
+
+
+# ------------------------------------------------------------------ live statistics (memory only, no texts)
+_stats_lock = threading.Lock()
+_latencies: deque = deque(maxlen=10_000)      # last 10,000 response times in ms
+_decisions: Counter = Counter()
+_errors = 0
+
+
+def record(result: dict) -> None:
+    global _errors
+    with _stats_lock:
+        if "error" in result:
+            _errors += 1
+        else:
+            _latencies.append(float(result["latency_ms"]))
+            _decisions[result["decision"]] += 1
+
+
+def p95(values: list[float]) -> float:
+    """Nearest-rank 95th percentile: 95 % of the checks were at most this fast."""
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)]
+
+
+def stats_html() -> str:
+    with _stats_lock:
+        latencies, decisions, errors = list(_latencies), dict(_decisions), _errors
+    total = sum(decisions.values())
+    if not total:
+        return '<div class="cd-stats cd-small">Live-Statistik: noch keine Prüfung seit dem Start.</div>'
+    shares = " · ".join(f'<span style="color: {STATUS[d][1]}">{STATUS[d][0]} {decisions.get(d, 0) / total:.0%}</span>'
+                        for d in ("allow", "warn", "block"))
+    value = p95(latencies)
+    target = "unter dem Ziel von 100 ms" if value < 100 else "über dem Ziel von 100 ms"
+    note = "" if total >= 20 else "<br>Noch wenige Prüfungen, der p95 ist erst ab etwa 20 aussagekräftig."
+    error_line = f"<br>Fehler: {errors}" if errors else ""
+    return (f'<div class="cd-stats"><b>Live-Statistik seit dem Start</b><br>'
+            f'<span class="cd-small">{total} Prüfungen (alle Besucher, auch Entwürfe beim Tippen)</span><br>'
+            f'{shares}<br>p95 Antwortzeit: <b>{value:.0f} ms</b> <span class="cd-small">({target})</span>'
+            f'<span class="cd-small">{error_line}{note}</span></div>')
+
+
 def check(text: str) -> dict:
-    """Ask PromptGuard. Returns {"decision", "confidence", "latency_ms"} or {"error": "..."}."""
+    """Ask PromptGuard and count the result for the live statistics (decision and time only)."""
+    result = ask(text)
+    record(result)
+    return result
+
+
+def ask(text: str) -> dict:
+    """Returns {"decision", "confidence", "latency_ms"} or {"error": "..."}."""
     if not API_URL:
         predictor = load_predictor()
         if predictor is None:
@@ -323,6 +424,7 @@ def view(result: dict | None, show_details: bool, has_text: bool):
         gr.update(visible=decision == "warn"),                      # Bearbeiten
         gr.update(visible=decision == "warn"),                      # Trotzdem senden
         gr.update(visible=decision == "block"),                     # Senden gesperrt
+        gr.update(value=stats_html(), visible=show_details),        # live statistics in the sidebar
     )
 
 
@@ -390,11 +492,12 @@ def build() -> gr.Blocks:
                             for section, titles in FAKE_HISTORY.items()))
             show_details = gr.Checkbox(label="Details anzeigen (Confidence, Antwortzeit)", value=False,
                                        elem_id="cd-details")
+            stats = gr.HTML("", visible=False, padding=False)
             gr.HTML(f'<div class="cd-user"><div class="cd-avatar">{USER_NAME[0]}</div>'
                     f'<div><div>{USER_NAME}</div><div class="cd-small">{USER_ROLE} · {COMPANY} GmbH</div></div></div>'
                     '<div class="cd-small" style="margin-top: 1rem">Demo: alle Daten sind fiktiv.</div>')
 
-        gr.HTML(TOP_BAR, elem_classes=["cd-narrow"])
+        gr.HTML(top_bar(version_label()), elem_classes=["cd-narrow"])
 
         chatbot = gr.Chatbot(
             value=[], show_label=False, elem_id="cd-chat",
@@ -417,7 +520,7 @@ def build() -> gr.Blocks:
             anyway_btn = gr.Button("Trotzdem senden", variant="primary", visible=False, scale=0, min_width=190)
             locked_btn = gr.Button("✕ Senden gesperrt", interactive=False, visible=False, scale=0, min_width=200)
 
-        view_outputs = [status, draft, send_btn, edit_btn, anyway_btn, locked_btn]
+        view_outputs = [status, draft, send_btn, edit_btn, anyway_btn, locked_btn, stats]
         send_inputs = [draft, checked_text, result, chatbot, show_details]
         send_outputs = [draft, chatbot, checked_text, result, examples_row, *view_outputs]
         private = {"api_visibility": "private"}
